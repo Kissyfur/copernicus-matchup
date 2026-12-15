@@ -241,6 +241,7 @@ X, y = optics.sel(Id=ids), target.sel(Id=ids)
 | `lat_threshold`, `lon_threshold` | `0.1` | Unmatched if the nearest grid cell is at least this far away, in degrees |
 | `time_threshold_days` | `1` | Unmatched if the nearest time step is at least this far away, in days. A time step on the observation's own calendar day is taken first, so a daily product stamped at midnight centres the window on the observation's day whatever its hour |
 | `require_full_time_window` | `false` | Drop windows with missing time steps |
+| `depths` | — | Depths in metres to read a 3D product at, in increasing order. Without them only its top level is kept |
 
 Observations at the edge of a product's domain get clipped windows, and are recorded as
 unmatched.
@@ -251,6 +252,21 @@ For a window that uses only the days up to the observation, set the two sides:
 and keeps only the sides it names itself. On such an uneven window, `time_selection`
 `centered` and `past_to_center` would count from the window's middle rather than from the
 observation, so a config that combines them with a `time_limit` is rejected when it loads.
+
+For a profile from a 3D product, set `depths` in the product's own `matchup`, and limit the
+download with `open_dataset_kwargs` to just below the deepest:
+
+```yaml
+  - name: phy_profile
+    dataset_ids: [cmems_mod_ibi_phy-temp_my_0.027deg_P1D-m]
+    variables: [thetao]
+    open_dataset_kwargs: {minimum_depth: 0, maximum_depth: 60}
+    matchup: {depths: [0, 10, 20, 50]}
+```
+
+Each depth is interpolated linearly between the product's levels. A depth above its top
+level takes the top level, and one below its deepest is missing. The matchup keeps a `depth`
+dimension, and the cube one channel per variable and depth: `thetao_0`, `thetao_10`, and so on.
 
 **`preprocess`**: the top-level section sets defaults and `products[].preprocess` overrides
 them. Keys marked *product* only work at product level, and *top level* only there.

@@ -37,6 +37,19 @@ def _time_on_the_same_day(times: pd.DatetimeIndex, date) -> pd.Timestamp:
     return same_day[int(np.argmin(np.abs(same_day - date)))]
 
 
+def _select_depths(match: xr.Dataset, depths: list[float] | None) -> xr.Dataset:
+    """The product's top level, or with `depths` a depth dimension holding each of them:
+    linear between the product's levels, the top level for a depth above it, and missing
+    for one below its deepest level."""
+    if not depths:
+        return match.sel(depth=match.depth.min())
+    if "depth" not in match.dims:
+        raise ValueError("matchup.depths is set, but the product has no depth dimension.")
+    top = float(match.depth.min())
+    levels = match.interp(depth=[max(depth, top) for depth in depths])
+    return levels.assign_coords(depth=depths)
+
+
 def _match_one(
     obs_id,
     lat: float,
@@ -74,7 +87,7 @@ def _match_one(
             return None
 
     if "depth" in match.coords or "depth" in match.dims:
-        match = match.sel(depth=match.depth.min())
+        match = _select_depths(match, config.depths)
 
     lats_coord = xr.DataArray([match[LAT].values], dims=[ID, LAT])
     lons_coord = xr.DataArray([match[LON].values], dims=[ID, LON])

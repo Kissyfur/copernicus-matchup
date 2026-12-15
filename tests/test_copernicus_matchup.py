@@ -29,6 +29,7 @@ from copernicus_matchup.features.regrid import resample_group_to_reference
 from copernicus_matchup.matchups import match_observations
 from copernicus_matchup.preprocessing import (
     TargetTransform,
+    _as_dataarray,
     _prepare_product_array,
     _select_time,
     preprocess_matchups,
@@ -513,6 +514,61 @@ def test_a_sample_matches_its_own_calendar_day_whatever_its_hour():
     # the region's value is its day's index, so each window is days 8 to 12
     for index in range(len(hours)):
         assert matched["v"].isel(Id=index, lat=0, lon=0).values.tolist() == [8, 9, 10, 11, 12]
+
+
+def _layered_region(levels: list[float]) -> xr.Dataset:
+    """A daily 3D region whose value is the depth itself, temperature as is and salinity
+    plus 30, so an interpolated level reads back its own depth."""
+    region = _daily_region(10)
+    depth = xr.DataArray(levels, dims="depth", coords={"depth": levels})
+    return xr.Dataset({"thetao": region["v"] * 0 + depth, "so": region["v"] * 0 + depth + 30})
+
+
+def test_matchup_depths_read_a_3d_product_at_each_depth():
+    """matchup.depths keeps a depth dimension: linear between the product's levels, the
+    top level for a depth above it, missing below its deepest. Without it only the top
+    level is kept, as before."""
+    region = _layered_region([0.5, 3.0, 8.0, 15.0, 30.0])
+    day = region["time"].values[5]
+    observations = pd.DataFrame({"Id": [1], "lat": [40.2], "lon": [10.2], "time": [day]})
+
+    config = MatchupConfig(lat_threshold=10, lon_threshold=10, depths=[0.0, 5.0, 10.0, 50.0])
+    matched, unmatched = match_observations(observations, region, config)
+
+    assert unmatched.empty
+    assert matched["depth"].values.tolist() == [0.0, 5.0, 10.0, 50.0]
+    values = matched["thetao"].isel(Id=0, time=0, lat=0, lon=0).values
+    np.testing.assert_allclose(values[:3], [0.5, 5.0, 10.0])
+    assert np.isnan(values[3])
+
+    top = match_observations(observations, region, MatchupConfig(lat_threshold=10, lon_threshold=10))[0]
+    assert "depth" not in top.dims
+    assert float(top["thetao"].isel(Id=0, time=0, lat=0, lon=0)) == 0.5
+
+
+def test_a_depth_dimension_becomes_one_channel_per_variable_and_depth():
+    region = _layered_region([0.5, 3.0, 8.0])
+    day = region["time"].values[5]
+    observations = pd.DataFrame({"Id": [1, 2], "lat": [40.2, 40.3], "lon": [10.2, 10.3], "time": [day, day]})
+    config = MatchupConfig(lat_threshold=10, lon_threshold=10, depths=[0.0, 5.0])
+    matched, _ = match_observations(observations, region, config)
+
+    data = _as_dataarray(matched, ProductSpec(name="phy", dataset_ids=["d"], variables=["thetao", "so"]))
+
+    assert data.dims[0] == "variable"
+    assert [str(v) for v in data["variable"].values] == ["thetao_0", "thetao_5", "so_0", "so_5"]
+    first = data.isel(Id=0, time=0, lat=0, lon=0).values
+    np.testing.assert_allclose(first, [0.5, 5.0, 30.5, 35.0])
+
+
+def test_matchup_depths_must_be_increasing_and_not_negative():
+    assert MatchupConfig.from_dict({"depths": [0, 5, 10]}).depths == [0.0, 5.0, 10.0]
+    assert MatchupConfig.from_dict({}).depths is None
+    # a product's matchup section can ask for depths the top level does not
+    assert MatchupConfig().with_overrides({"depths": [0, 50]}).depths == [0.0, 50.0]
+    for bad in ([10, 5], [0, 0], [-1, 5], []):
+        with pytest.raises(ValueError, match="matchup.depths"):
+            MatchupConfig.from_dict({"depths": bad})
 
 
 def test_matchup_window_sides_follow_time_window_days_unless_named():

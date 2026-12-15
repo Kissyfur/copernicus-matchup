@@ -116,7 +116,20 @@ def _as_dataarray(ds: xr.Dataset, product: ProductSpec) -> xr.DataArray:
     if product.rename_variables:
         rename_map = {old: new for old, new in product.rename_variables.items() if old in ds.data_vars}
         ds = ds.rename(rename_map)
-    return ds.to_array(dim=VARIABLE)
+    data = ds.to_array(dim=VARIABLE)
+    if "depth" in data.dims:
+        # matchup.depths: one channel per variable and depth, thetao_5 for thetao at 5 m
+        depths = data["depth"].values
+        data = xr.concat(
+            [
+                data.sel({VARIABLE: name}, drop=True)
+                .rename(depth=VARIABLE)
+                .assign_coords({VARIABLE: [f"{name}_{depth:g}" for depth in depths]})
+                for name in data[VARIABLE].values
+            ],
+            dim=VARIABLE,
+        ).transpose(VARIABLE, ...)
+    return data
 
 
 def _safe_log(data: xr.DataArray) -> xr.DataArray:

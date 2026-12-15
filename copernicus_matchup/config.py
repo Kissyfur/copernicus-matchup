@@ -171,6 +171,17 @@ def _optional_days(value: Any, key: str) -> int | None:
     return days
 
 
+def _optional_depths(value: Any) -> list[float] | None:
+    if value is None:
+        return None
+    depths = [float(depth) for depth in as_list(value)]
+    if not depths or min(depths) < 0 or depths != sorted(set(depths)):
+        raise ValueError(
+            f"matchup.depths must be distinct depths of 0 m or more, in increasing order. Got: {value}"
+        )
+    return depths
+
+
 # The time_selection names that count from the middle of the matchup window. The middle is
 # the observation's day only when the window reaches as far on both sides of it.
 CENTRED_TIME_SELECTIONS = frozenset(
@@ -193,6 +204,10 @@ class MatchupConfig:
     # and the 30 days before it, with nothing after.
     time_window_days_before: int | None = None
     time_window_days_after: int | None = None
+    # Depths, in metres, to read a 3D product at: each is interpolated linearly between the
+    # product's levels, and one above its top level takes the top level. None keeps the top
+    # level alone, as for a surface product.
+    depths: list[float] | None = None
 
     @property
     def days_before(self) -> int:
@@ -221,6 +236,7 @@ class MatchupConfig:
             time_window_days_after=_optional_days(
                 data.get("time_window_days_after"), "time_window_days_after"
             ),
+            depths=_optional_depths(data.get("depths")),
         )
 
     def with_overrides(self, overrides: dict[str, Any] | None) -> "MatchupConfig":
